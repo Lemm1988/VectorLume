@@ -141,6 +141,10 @@ The values are also in the machine settings under *Backlash* (0 = no compensatio
 2. **Run frame**: the laser traces the bounding rectangle (laser off) so you can check the position on the material. *Run outline frame* traces the hull of the shapes. With the switch next to them (repeat icon) the frame runs again and again until you press "Stop" or switch it off – so you can move the material while the laser shows the outline.
 3. **Start job**. Pause and stop are possible at any time; stop switches the laser off immediately.
 
+**Laser dot for setup** (**Move** tab): keeps the laser on at 0.5 % so you can see through your safety glasses exactly where it hits. Move it with the arrow buttons, the arrow keys (Shift = 10× step), by clicking the work area, or with *Go to design* to the corners and centre. **Esc** switches it off, even while moving. It also goes off by itself: after two minutes without a move, when the window is minimised or hangs, and on any other command. If you cannot see the dot, raise the power in small steps (2 % at most). Even the weak beam harms your eyes: wear safety glasses. If the USB connection breaks, the dot may stay on – then switch it off at the laser.
+
+During a job VectorLume keeps Windows awake. Do not close the lid; no program can prevent that.
+
 **Start from** sets where the job goes:
 
 - *Absolute coordinates*: as drawn on the work area.
@@ -199,6 +203,8 @@ Send finished G-code files from other programs with *Laser → Send G-code file�
 These are the defaults. Change them under *Edit → Keyboard shortcuts…*: click "Change" and press the new combination. If it is already in use, it is removed from the other command. Commands without a default shortcut – such as mirror, rotate 90° or weld – can be assigned there too. Menus and tooltips always show the current keys.
 
 ## Troubleshooting
+
+**The laser stopped in the middle of a job:** *Laser → Show laser log* tells you what happened and when. Then connect, home the laser and choose *Resume job…*.
 
 - **No port in the list**: check the USB cable and driver; some cables only charge and carry no data.
 - **The laser burns lines between shapes**: laser mode is off. Send `$32=1` (VectorLume offers this when connecting).

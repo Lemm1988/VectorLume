@@ -141,6 +141,10 @@ Die Werte stehen auch in den Maschineneinstellungen unter *Umkehrspiel* (0 = kei
 2. **Rahmen fahren**: Der Laser fährt das umgebende Rechteck ab (Laser aus), damit du die Lage auf dem Material prüfen kannst. *Umriss-Rahmen* fährt die Hülle der Formen ab. Mit dem Schalter daneben (Wiederholen-Symbol) läuft der Rahmen immer wieder, bis du „Stopp“ drückst oder den Schalter ausschaltest – so kannst du das Material verschieben, während der Laser den Umriss zeigt.
 3. **Job starten**. Pause und Stopp sind jederzeit möglich; Stopp schaltet den Laser sofort aus.
 
+**Laserpunkt zum Einrichten** (Reiter **Bewegen**): schaltet den Laser mit 0,5 % dauerhaft ein, damit du durch die Schutzbrille genau siehst, wo er auftrifft. Fahre ihn mit den Pfeilknöpfen, den Pfeiltasten (Umschalt = 10-fache Schrittweite), per Klick auf die Arbeitsfläche oder mit *Motiv anfahren* an Ecken und Mitte des Motivs. **Esc** schaltet aus, auch mitten in der Fahrt. Er geht außerdem von selbst aus: nach zwei Minuten ohne Bewegung, wenn das Fenster minimiert ist oder hängt und bei jedem anderen Befehl. Ist der Punkt nicht zu sehen, erhöhe die Leistung in kleinen Schritten (höchstens 2 %). Auch der schwache Strahl schadet den Augen: Schutzbrille tragen. Reißt die USB-Verbindung ab, kann der Punkt weiterleuchten – dann am Laser ausschalten.
+
+Während eines Jobs hält VectorLume Windows wach. Den Deckel nicht zuklappen, das kann kein Programm verhindern.
+
 **Start von** legt fest, wohin der Job kommt:
 
 - *Absolute Koordinaten*: wie auf der Arbeitsfläche gezeichnet.
@@ -199,6 +203,8 @@ Fertige G-Code-Dateien anderer Programme sendest du mit *Laser → G-Code-Datei 
 Das ist die Standardbelegung. Unter *Bearbeiten → Tastenkürzel…* änderst du sie: „Ändern“ klicken und die neue Kombination drücken. Ist sie schon vergeben, wird sie beim anderen Befehl entfernt. Auch Befehle ohne Kürzel – etwa Spiegeln, 90° drehen oder Verschweißen – lassen sich dort belegen. Menüs und Hinweise zeigen immer die aktuelle Belegung.
 
 ## Probleme lösen
+
+**Der Laser ist mitten im Job ausgefallen:** *Laser → Laser-Protokoll anzeigen* zeigt mit Uhrzeit, was passiert ist. Danach verbinden, Referenzfahrt machen und *Job fortsetzen…* wählen.
 
 - **Kein Anschluss in der Liste**: USB-Kabel und Treiber prüfen; manche Kabel laden nur und übertragen keine Daten.
 - **Der Laser brennt Linien zwischen den Formen**: Der Laser-Modus ist aus. `$32=1` senden (VectorLume bietet das beim Verbinden an).

@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Bezug | [Lastenheft](Lastenheft.md) vom 24.10.2026 |
-| Stand | 01.11.2026, Version 0.20.0 (Phasen 1–3 abgeschlossen bis auf Ruida/Galvo, Phase 4 in Arbeit) |
+| Stand | 23.12.2026, Version 0.21.0 (Phasen 1–3 abgeschlossen bis auf Ruida/Galvo, Phase 4 in Arbeit) |
 | Status | privat |
 
 Legende: ✅ umgesetzt und getestet · 🟡 teilweise · ⏳ geplant (spätere Phase)
@@ -245,6 +245,9 @@ Y im Dokument ist die abgewickelte Oberfläche. Ausgabe: `y' = Anker + (y − An
 | Befehle während des Jobs | Konsole, Jog, Referenzfahrt sind gesperrt; nur Pause/Stopp |
 | Job außerhalb der Fläche | Prüfung inkl. Overscan, Bestätigung nötig |
 | Rahmenfahren mit Leistung | Standard 0 %, maximal 5 %, Anfahrt immer im Eilgang |
+| Laserpunkt zum Einrichten (Laser an im Stand) | Standard 0,5 %, höchstens 2 % (nach `$30` der Steuerung), Warnhinweis je Sitzung, Esc und roter Knopf, Pfeiltasten nur innerhalb der Fläche. Der Treiber schaltet selbst ab: 2 min ohne Bewegung, 3 s ohne Lebenszeichen der Oberfläche, jeder andere Befehl, unbestätigtes Ausschalten → Reset. Restrisiko: reißt USB ab, leuchtet der Punkt weiter; das Programm warnt davor |
+| Ausfall im Job | Schreiben wartet bis 10 s, Standby gesperrt, verlorene Bestätigungen erkannt, `laser.log`; siehe [Fehlerprotokoll](Fehlerprotokoll.md) |
+| Falsche Leistung | Startsperre, wenn `$30` und S-Max abweichen |
 | Bedienfehler | Einmaliger Sicherheitshinweis (Klasse 4, Schutzbrille, Aufsicht, Belüftung) vor dem ersten Job |
 | Beenden während Job | Schließen wird verhindert, Hinweis erscheint |
 
@@ -342,6 +345,7 @@ Der Info-Dialog verlinkt die Datei. Inno Setup darf auch für kommerzielle Softw
 | winresource 0.1 | Programmsymbol (Build) | MIT |
 | image 0.25 | Bilder | MIT/Apache-2.0 |
 | serialport 4.10 | USB/seriell | MPL-2.0 |
+| windows-sys 0.61 | Zeitgrenzen, Standby-Sperre | MIT/Apache-2.0 |
 | rfd 0.17 | Dateidialoge | MIT |
 | fontdb 0.24, ttf-parser 0.25 | Schriften | MIT, MIT/Apache-2.0 |
 | qrcode 0.14, datamatrix 0.3, barcoders 2 | QR-, Data-Matrix- und Strichcodes | MIT/Apache-2.0 |
@@ -353,6 +357,8 @@ Der Info-Dialog verlinkt die Datei. Inno Setup darf auch für kommerzielle Softw
 | mozjpeg 0.10 (über nokhwa) | JPEG-Bilder der Kamera | IJG, Zlib, BSD-3-Clause |
 
 ## 10. Weiteres Vorgehen
+
+Fehlende Funktionen im Vergleich zu anderer Laser-Software, nach Nutzen sortiert: [Vergleich](Vergleich.md).
 
 | Phase | Inhalt |
 |---|---|
