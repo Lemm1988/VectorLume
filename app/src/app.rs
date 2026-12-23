@@ -227,6 +227,12 @@ pub enum Modal {
         job: Arc<Job>,
     },
     LaserModeOff,
+    /// Warnhinweis vor dem Einschalten des Laserpunkts.
+    AimSafety,
+    /// `$30` der Steuerung und S-Max im Profil weichen ab: die Leistung wäre falsch.
+    PowerScale {
+        device: f64,
+    },
     /// Endschalter-Alarm: was passiert ist und wie es weitergeht.
     HardLimit {
         head: Option<Point>,
@@ -278,6 +284,8 @@ pub struct VectorLumeApp {
     pub layer_window: Option<vl_core::Layer>,
     /// „Laser per Klick verfahren“: ein Klick auf die Arbeitsfläche fährt den Laser dorthin (Esc beendet).
     pub move_by_click: bool,
+    /// Laserpunkt zum Einrichten.
+    pub aim: crate::aim::Aim,
     /// Wo das Kontextmenü der Arbeitsfläche geöffnet wurde (Dokument).
     pub context_pos: Option<Point>,
     pub tool: Tool,
@@ -405,6 +413,7 @@ impl VectorLumeApp {
             sub_tab: 0,
             layer_window: None,
             move_by_click: false,
+            aim: Default::default(),
             context_pos: None,
             tool: Tool::Select,
             tool_options: ToolOptions::default(),
@@ -1622,10 +1631,33 @@ impl VectorLumeApp {
             self.toast(ToastKind::Info, tr("Es läuft bereits ein Job."));
             return false;
         }
+        if self.aim_off_first() {
+            return false;
+        }
         if self.machine.laser_mode() == Some(false) {
             self.modal = Some(Modal::LaserModeOff);
             return false;
         }
+        if let Some(device) = self.power_scale_mismatch() {
+            self.modal = Some(Modal::PowerScale { device });
+            return false;
+        }
+        true
+    }
+
+    /// `$30` der Steuerung, wenn es nicht zum S-Max des Geräteprofils passt (alle Leistungen wären verfälscht).
+    pub fn power_scale_mismatch(&self) -> Option<f64> {
+        let device = self.machine.setting_f64(30).filter(|v| *v > 0.0)?;
+        (self.firmware().is_grbl() && (device - self.settings.profile.s_max).abs() > 0.5).then_some(device)
+    }
+
+    /// Vor Job und Rahmen muss der Laserpunkt aus sein; schaltet ihn aus und sagt Bescheid.
+    fn aim_off_first(&mut self) -> bool {
+        if !self.aim.active() {
+            return false;
+        }
+        self.aim_switch_off();
+        self.toast(ToastKind::Info, tr("Laserpunkt wird ausgeschaltet – danach bitte noch einmal starten."));
         true
     }
 
@@ -1635,6 +1667,9 @@ impl VectorLumeApp {
             return false;
         }
         if self.machine.job_running {
+            return false;
+        }
+        if self.aim_off_first() {
             return false;
         }
         if self.settings.profile.frame_power > 0.0 && self.machine.laser_mode() == Some(false) {
@@ -1759,6 +1794,10 @@ impl VectorLumeApp {
     }
 
     pub fn jog(&mut self, screen_dir: Point) {
+        if self.aim.active() {
+            self.aim_step(screen_dir, 1.0);
+            return;
+        }
         let profile = &self.settings.profile;
         let mut d = profile.screen_to_machine_delta(screen_dir * self.settings.jog_step);
         // Mit Drehachse bewegt Y die Oberfläche des Werkstücks um die Schrittweite.
@@ -1786,6 +1825,10 @@ impl VectorLumeApp {
     /// Fährt den Laser auf einen Punkt des Dokuments (absolute Koordinaten).
     pub fn jog_to_doc(&mut self, p: Point) {
         let m = self.settings.profile.doc_to_machine(p);
+        if self.aim.active() {
+            self.aim_move_to(m);
+            return;
+        }
         self.send_jog(false, &format!("X{} Y{}", vl_cam::gcode::fmt_mm(m.x), vl_cam::gcode::fmt_mm(m.y)));
     }
 
@@ -1965,9 +2008,45 @@ impl VectorLumeApp {
         }
     }
 
+    /// Laser-Protokoll: alles, was man nach einem Ausfall wissen will (nicht jede Zeile der Konsole).
+    fn log_event(&self, ev: &Event) {
+        use crate::device_log::write;
+        match ev {
+            Event::Connected { port } => {
+                write(&format!("Verbunden mit {port} (VectorLume {})", env!("CARGO_PKG_VERSION")))
+            }
+            Event::Disconnected { reason } => {
+                write(&format!("Getrennt: {}", reason.as_deref().unwrap_or("auf Wunsch")))
+            }
+            Event::JobStarted { name, total } => write(&format!("Job gestartet: {name} ({total} Zeilen)")),
+            Event::JobFinished { ok, message, seconds } => {
+                let (acked, total) = self.machine.job_progress;
+                let state = if *ok { "Job fertig" } else { "JOB ABGEBROCHEN" };
+                write(&format!("{state}: {message} – Zeile {acked}/{total}, {}", vl_cam::format_duration(*seconds)));
+            }
+            Event::Alarm(code, text) => write(&format!("ALARM {code}: {text}")),
+            Event::Warning(text) => write(&format!("WARNUNG: {text}")),
+            Event::Console { dir: Direction::Info, text } => write(text),
+            Event::Console { dir: Direction::Received, text } if text.starts_with("error") => write(text),
+            Event::Aim { on, reason } => write(&format!(
+                "Laserpunkt {}{}",
+                if *on { "an" } else { "aus" },
+                reason.as_ref().map(|r| format!(": {r}")).unwrap_or_default()
+            )),
+            _ => {}
+        }
+    }
+
     fn poll_device(&mut self) {
         for ev in self.device.poll() {
+            // Ein wiederholter Rahmen füllte das Protokoll sonst im Sekundentakt.
+            if self.machine.frame_repeat.is_none()
+                || !matches!(ev, Event::JobStarted { .. } | Event::JobFinished { ok: true, .. })
+            {
+                self.log_event(&ev);
+            }
             match ev {
+                Event::Aim { on, reason } => self.aim_event(on, reason),
                 Event::Connected { port } => {
                     self.machine.connected = true;
                     self.console_push(Direction::Info, trs(&format!("Verbunden mit {port}")));
@@ -1980,6 +2059,7 @@ impl VectorLumeApp {
                     self.machine.status = None;
                     self.machine.job_running = false;
                     self.machine.frame_repeat = None;
+                    self.aim_event(false, None);
                     match reason {
                         Some(r) => {
                             self.console_push(Direction::Info, r.clone());
@@ -2146,6 +2226,7 @@ impl eframe::App for VectorLumeApp {
         self.poll_device();
         self.poll_jobs();
         self.handle_dropped_files(&ctx);
+        self.aim_tick(&ctx);
         crate::camera::tick(self, &ctx);
         self.handle_close_request(&ctx);
         crate::ui_main::shortcuts(self, &ctx);

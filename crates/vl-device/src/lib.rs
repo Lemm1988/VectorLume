@@ -2,11 +2,12 @@
 
 pub mod driver;
 pub mod grbl_settings;
+pub mod power;
 pub mod protocol;
 pub mod sim;
 pub mod transport;
 
-pub use driver::{Command, Device, Direction, Event, RT_JOG_CANCEL, RT_RESET, RT_STATUS};
+pub use driver::{AIM_TIMEOUT, Command, Device, Direction, Event, RT_JOG_CANCEL, RT_RESET, RT_STATUS};
 pub use protocol::{MachineState, Status, alarm_text, error_text};
 pub use transport::{NETWORK_PORT, PortInfo, SIMULATOR_PORT, TCP_PREFIX, available_ports, with_default_port};
 
@@ -166,6 +167,151 @@ mod tests {
         let evs = dev.wait_for(Duration::from_secs(20), |e| matches!(e, Event::JobFinished { .. }));
         assert_eq!(finished(&evs).map(|f| f.0), Some(true), "{evs:?}");
         assert!(!evs.iter().any(|e| matches!(e, Event::Warning(_))), "nur einmal warnen");
+    }
+
+    /// Die SF-A9 streut Statusmeldungen in andere Zeilen ein, auch in `ok`: nichts davon darf verloren gehen.
+    #[test]
+    fn status_inside_replies_loses_no_ok() {
+        let mut dev = connect_sim();
+        dev.send(Command::Line("$SIM=MIX".into()));
+        dev.send(Command::Line("$$".into()));
+        let evs = dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Setting(131, _)));
+        for ev in &evs {
+            if let Event::Setting(n, v) = ev {
+                assert!(v.parse::<f64>().is_ok(), "${n}={v}");
+            }
+        }
+        dev.send(Command::StartJob { name: "Gemischt".into(), lines: moves(60, 0).into() });
+        let evs = dev.wait_for(Duration::from_secs(20), |e| matches!(e, Event::JobFinished { .. }));
+        assert_eq!(finished(&evs).map(|f| f.0), Some(true), "{evs:?}");
+        assert!(!evs.iter().any(|e| matches!(e, Event::Warning(_))), "{evs:?}");
+    }
+
+    /// Verschluckte `ok`: vorher wartete der Job am Ende für immer.
+    #[test]
+    fn lost_replies_do_not_hang_the_job() {
+        let mut dev = connect_sim();
+        let mut lines = vec!["G90".to_string()];
+        lines.extend(moves(10, 0));
+        lines.push("$SIM=LOSE=3".into());
+        lines.extend(moves(30, 10));
+        let total = lines.len();
+        dev.send(Command::StartJob { name: "Verloren".into(), lines: lines.into() });
+        let evs = dev.wait_for(Duration::from_secs(20), |e| matches!(e, Event::JobFinished { .. }));
+        assert_eq!(finished(&evs).map(|f| f.0), Some(true), "{evs:?}");
+        assert!(evs.iter().any(|e| matches!(e, Event::Warning(t) if t.contains("verloren"))));
+        assert!(evs.iter().any(|e| matches!(e, Event::JobProgress { acked, .. } if *acked == total)));
+        // relativ: lieber anhalten als verschoben weiterlasern
+        let mut lines = vec!["G91".to_string(), "$SIM=LOSE=2".into()];
+        lines.extend((0..10).map(|_| "G1 X1 F3000 S10".to_string()));
+        dev.send(Command::StartJob { name: "Relativ".into(), lines: lines.into() });
+        let evs = dev.wait_for(Duration::from_secs(20), |e| matches!(e, Event::JobFinished { .. }));
+        assert_eq!(finished(&evs).map(|f| f.0), Some(false), "{evs:?}");
+    }
+
+    /// Wartezeit im Job (G4): Stillstand ohne Antwort ist kein Verlust.
+    #[test]
+    fn g_words_are_recognized() {
+        use crate::driver::has_g;
+        assert!(has_g("G4 P5", 4) && has_g("g04p1", 4) && has_g("G91G1X4", 91));
+        assert!(!has_g("G40", 4) && !has_g("G91.1", 91) && !has_g("G1 X4 Y91", 91));
+    }
+
+    fn aim_state(evs: &[Event]) -> Option<(bool, Option<String>)> {
+        evs.iter().rev().find_map(|e| match e {
+            Event::Aim { on, reason } => Some((*on, reason.clone())),
+            _ => None,
+        })
+    }
+
+    fn aim_on(dev: &mut Probe, s: u32) {
+        dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Status(s) if s.state == MachineState::Idle));
+        std::thread::sleep(Duration::from_millis(100));
+        dev.send(Command::AimOn { s, feed: 3000.0 });
+        let evs = dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Aim { .. }));
+        assert_eq!(aim_state(&evs), Some((true, None)));
+    }
+
+    fn spindle_is(e: &Event, v: f64) -> bool {
+        matches!(e, Event::Status(s) if s.state == MachineState::Idle && s.spindle == Some(v))
+    }
+
+    /// Laserpunkt: leuchtet im Stand mit genau der verlangten Leistung, fährt exakt und geht im Stand ohne Reset aus.
+    #[test]
+    fn aim_lights_moves_and_goes_dark() {
+        let mut dev = connect_sim();
+        aim_on(&mut dev, 5);
+        dev.wait_for(Duration::from_secs(5), |e| spindle_is(e, 5.0));
+        dev.send(Command::AimMove { axes: "X12.345 Y6.7".into(), feed: 6000.0 });
+        let at =
+            |e: &Event| matches!(e, Event::Status(s) if s.mpos == Some([12.345, 6.7, 0.0]) && s.spindle == Some(5.0));
+        dev.wait_for(Duration::from_secs(5), at);
+        // Leistung ändern, ohne auszuschalten
+        dev.send(Command::AimOn { s: 8, feed: 3000.0 });
+        dev.wait_for(Duration::from_secs(5), |e| spindle_is(e, 8.0));
+        dev.send(Command::AimKeep);
+        std::thread::sleep(Duration::from_millis(500));
+        dev.send(Command::AimOff);
+        let evs = dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Aim { on: false, .. }));
+        assert_eq!(aim_state(&evs), Some((false, None)));
+        let evs = dev.wait_for(Duration::from_secs(5), |e| spindle_is(e, 0.0));
+        assert!(!console_has(&evs, "Grbl "), "im Stand darf nicht zurückgesetzt werden");
+        dev.send(Command::StartJob { name: "Danach".into(), lines: moves(10, 0).into() });
+        let evs = dev.wait_for(Duration::from_secs(20), |e| matches!(e, Event::JobFinished { .. }));
+        assert_eq!(finished(&evs).map(|f| f.0), Some(true), "{evs:?}");
+    }
+
+    /// Ohne Lebenszeichen der Oberfläche schaltet der Treiber den Punkt selbst aus.
+    #[test]
+    fn aim_goes_dark_without_heartbeat() {
+        let mut dev = connect_sim();
+        aim_on(&mut dev, 5);
+        let start = Instant::now();
+        let evs = dev.wait_for(Duration::from_secs(8), |e| matches!(e, Event::Aim { on: false, .. }));
+        assert!(start.elapsed() < Duration::from_secs(5));
+        assert!(aim_state(&evs).unwrap().1.unwrap().contains("nicht aktiv"));
+        dev.wait_for(Duration::from_secs(5), |e| spindle_is(e, 0.0));
+    }
+
+    /// Jeder andere Befehl schaltet den Punkt aus; während der Fahrt sofort und nicht erst an ihrem Ende.
+    #[test]
+    fn aim_is_switched_off_by_everything_else() {
+        let mut dev = connect_sim();
+        aim_on(&mut dev, 5);
+        dev.send(Command::Line("$J=G91 G21 X1 F6000".into()));
+        dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Aim { on: false, .. }));
+        dev.wait_for(Duration::from_secs(5), |e| spindle_is(e, 0.0));
+
+        aim_on(&mut dev, 5);
+        dev.send(Command::AimMove { axes: "X300 Y300".into(), feed: 600.0 });
+        dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Status(s) if s.state == MachineState::Run));
+        dev.send(Command::AimOff);
+        dev.wait_for(Duration::from_secs(2), |e| matches!(e, Event::Aim { on: false, .. }));
+        dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Status(s) if s.spindle == Some(0.0)));
+        still_usable(&mut dev);
+
+        // Job mit eingeschaltetem Punkt wird nicht gestartet, der Punkt ist danach aus
+        aim_on(&mut dev, 5);
+        dev.send(Command::StartJob { name: "Zu früh".into(), lines: moves(5, 0).into() });
+        let evs = dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::JobFinished { .. }));
+        assert_eq!(finished(&evs).map(|f| f.0), Some(false));
+        assert_eq!(aim_state(&evs).map(|a| a.0), Some(false));
+        still_usable(&mut dev);
+    }
+
+    #[test]
+    fn aim_is_refused_when_not_ready() {
+        let mut dev = connect_sim();
+        dev.send(Command::StartJob { name: "Lang".into(), lines: ["G1 X100 F100 S10"].into() });
+        dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::JobStarted { .. }));
+        dev.send(Command::AimOn { s: 5, feed: 1000.0 });
+        let evs = dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Aim { .. }));
+        assert!(matches!(aim_state(&evs), Some((false, Some(_)))));
+        dev.send(Command::Stop);
+        let mut dev = connect_sim_with(Firmware::Marlin);
+        dev.send(Command::AimOn { s: 1, feed: 1000.0 });
+        let evs = dev.wait_for(Duration::from_secs(5), |e| matches!(e, Event::Aim { .. }));
+        assert!(matches!(aim_state(&evs), Some((false, Some(_)))));
     }
 
     /// Netzwerkverbindung: ein lokaler TCP-Server reicht die Bytes an den Simulator weiter.

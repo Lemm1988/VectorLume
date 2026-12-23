@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "app"]
 
 [workspace.package]
-version = "0.20.0"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.88"
 publish = false
@@ -30,6 +30,7 @@ usvg = "0.48"
 dxf = "0.6"
 lopdf = { version = "0.46", default-features = false }
 serialport = "4.10"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Devices_Communication", "Win32_System_Power"] }
 eframe = "0.36"
 egui = "0.36"
 egui-phosphor = "0.14"

@@ -32,6 +32,8 @@ pub struct AppSettings {
     /// Adresse für „Netzwerk“, z. B. `192.168.4.1:23`.
     pub network_address: String,
     pub jog_step: f64,
+    /// Leistung des Laserpunkts zum Einrichten in Prozent.
+    pub aim_power: f64,
     pub show_travel: bool,
     /// Rechte Seitenleiste (Ebenen, Laser, Konsole, Bibliothek); ausblendbar für kleine Bildschirme.
     pub show_side_panel: bool,
@@ -79,6 +81,7 @@ impl Default for AppSettings {
             last_port: String::new(),
             network_address: String::new(),
             jog_step: 10.0,
+            aim_power: crate::aim::DEFAULT_POWER,
             show_travel: true,
             show_side_panel: true,
             safety_acknowledged: false,

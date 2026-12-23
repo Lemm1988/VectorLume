@@ -728,6 +728,40 @@ fn modal(app: &mut VectorLumeApp, ctx: &egui::Context) {
                     }
                 });
             }
+            Modal::AimSafety => {
+                match crate::aim::safety_ui(app, ui) {
+                    Some(true) => {
+                        action = Some(Box::new(|app: &mut VectorLumeApp| app.aim_switch_on()));
+                        keep = false;
+                    }
+                    Some(false) => keep = false,
+                    None => {}
+                }
+            }
+            Modal::PowerScale { device } => {
+                let device = *device;
+                ui.label(RichText::new(trs(&format!("{} Leistung passt nicht zur Steuerung", icon::WARNING))).font(theme::strong_font(18.0)).color(pal.danger));
+                ui.add_space(6.0);
+                ui.label(trs(&format!(
+                    "Die Steuerung rechnet mit $30 = {device}, im Geräteprofil steht S-Max {}. Der Laser würde mit falscher Leistung arbeiten.",
+                    app.settings.profile.s_max
+                )));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.add(Button::new(RichText::new(tr("Wert der Steuerung übernehmen")).color(Color32::WHITE)).fill(pal.accent)).clicked() {
+                        action = Some(Box::new(move |app: &mut VectorLumeApp| {
+                            app.settings.profile.s_max = device;
+                            app.settings.save();
+                            app.revision += 1;
+                            app.toast(ToastKind::Success, tr("S-Max übernommen. Der Job kann jetzt gestartet werden."));
+                        }));
+                        keep = false;
+                    }
+                    if ui.button(tr("Abbrechen")).clicked() {
+                        keep = false;
+                    }
+                });
+            }
             Modal::Unsaved(then) => {
                 ui.label(RichText::new(tr("Ungespeicherte Änderungen")).font(theme::strong_font(18.0)));
                 ui.add_space(6.0);

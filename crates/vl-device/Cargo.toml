@@ -11,6 +11,10 @@ vl-core.workspace = true
 serialport.workspace = true
 log.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+# Zeitgrenzen der seriellen Schnittstelle getrennt für Lesen/Schreiben, Standby-Sperre
+windows-sys.workspace = true
+
 [dev-dependencies]
 vl-cam.workspace = true
 vl-testkit.workspace = true

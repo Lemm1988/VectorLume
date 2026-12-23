@@ -2,6 +2,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod aim;
 mod app;
 mod autosave;
 mod backlash_ui;
@@ -11,6 +12,7 @@ mod canvas;
 mod center_finder;
 mod crash;
 mod cut_order;
+mod device_log;
 mod dialogs;
 mod gear_tool;
 mod grbl_params;

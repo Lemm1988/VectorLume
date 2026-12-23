@@ -2127,6 +2127,153 @@ fn click_moves_laser_to_position() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Laserpunkt von Anfang bis Ende (Simulator): Warnhinweis, 0,5 % = S5 im Stand, Pfeiltasten fahren exakt, Klick
+/// verfährt, Job lässt sich nicht starten, solange er an ist, Esc schaltet aus.
+#[test]
+fn laser_dot_full_workflow() {
+    let dir = std::env::temp_dir().join(format!("vectorlume-ui-laserpunkt-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    crate::settings::TEST_CONFIG_DIR.with(|d| *d.borrow_mut() = Some(dir.clone()));
+    let mut h = harness(false);
+    {
+        let app = h.state_mut();
+        app.settings.profile.jog_speed = 30000.0;
+        app.settings.jog_step = 0.1;
+        app.settings.safety_acknowledged = true;
+        app.right_tab = crate::ui_side::RightTab::Jog;
+        app.selected_port = vl_device::SIMULATOR_PORT.into();
+        app.connect();
+    }
+    let id = add(&mut h, VectorPath::rect(50.0, 50.0, 60.0, 40.0, 0.0));
+    h.state_mut().selection.clear();
+    let before = h.state().doc.get(id).unwrap().bounds();
+    let spindle = |a: &VectorLumeApp| a.machine.status.as_ref().and_then(|s| s.spindle);
+    let at = |a: &VectorLumeApp, x: f64, y: f64| {
+        a.machine.head_position().is_some_and(|p| (p.x - x).abs() < 1e-6 && (p.y - y).abs() < 1e-6)
+    };
+    wait_until(&mut h, |a| a.aim_blocker().is_none() && a.machine.setting_f64(130).is_some());
+    for _ in 0..5 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    // Abbrechen im Warnhinweis: nichts passiert
+    h.get_by_label_contains("Laserpunkt einschalten").click();
+    h.run_steps(3);
+    assert!(matches!(h.state().modal, Some(crate::app::Modal::AimSafety)));
+    h.get_by_label("Abbrechen").click();
+    h.run_steps(3);
+    assert!(h.state().modal.is_none() && !h.state().aim.active());
+    h.get_by_label_contains("Laserpunkt einschalten").click();
+    h.run_steps(3);
+    h.get_by_label("Brille ist auf, einschalten").click();
+    h.run_steps(2);
+    wait_until(&mut h, |a| a.aim.on && spindle(a) == Some(5.0));
+    assert!(h.query_by_label_contains("LASER AN").is_some());
+    // Pfeiltasten bewegen den Laser, nicht das Motiv: 3 × 0,1 mm nach rechts, 1 mm nach oben
+    for _ in 0..3 {
+        h.key_press(egui::Key::ArrowRight);
+        h.run_steps(1);
+    }
+    h.key_press_modifiers(egui::Modifiers::SHIFT, egui::Key::ArrowUp);
+    h.run_steps(1);
+    wait_until(&mut h, |a| at(a, 0.3, 1.0));
+    assert_eq!(spindle(h.state()), Some(5.0));
+    // Nie über den Rand hinaus
+    h.state_mut().aim_move_to(Point::new(-50.0, 9999.0));
+    let bed_h = h.state().settings.profile.bed_height;
+    wait_until(&mut h, |a| at(a, 0.0, bed_h));
+    // Motivecke vorne links: Maschine X 50, Y Betthöhe − 90
+    // Ausschalter und Pfeile müssen bei eingeschaltetem Laser ohne Rollen sichtbar sein
+    let label = egui_phosphor::regular::ARROW_DOWN_LEFT;
+    let bottom = h.get_all_by_label(label).map(|n| n.rect().bottom()).fold(f32::MAX, f32::min);
+    assert!(bottom < 915.0, "Pfeile unter dem Rand: {bottom}");
+    h.set_size(egui::vec2(1600.0, 1300.0));
+    h.run_steps(3);
+    h.get_all_by_label(label).last().unwrap().click();
+    wait_until(&mut h, |a| at(a, 50.0, bed_h - 90.0));
+    assert!(h.state().aim.on);
+    assert_eq!(h.state().doc.get(id).unwrap().bounds(), before, "Motiv darf sich nicht bewegen");
+    // Esc schaltet aus, auch bei offenem Fenster
+    h.state_mut().show_about = true;
+    h.run_steps(2);
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    h.run_steps(2);
+    h.key_press(egui::Key::Escape);
+    h.run_steps(1);
+    wait_until(&mut h, |a| !a.aim.active() && spindle(a) == Some(0.0));
+    assert!(at(h.state(), 50.0, bed_h - 90.0), "Position bleibt erhalten");
+    // Ab jetzt ohne Hinweis; ein Jobstart schaltet den Punkt aus und startet nicht
+    h.state_mut().show_about = false;
+    wait_until(&mut h, |a| a.aim_blocker().is_none());
+    for _ in 0..10 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(30));
+    }
+    h.state_mut().aim_request();
+    wait_until(&mut h, |a| a.aim.on);
+    h.state_mut().start_job();
+    wait_until(&mut h, |a| !a.aim.active());
+    assert!(!h.state().machine.job_running);
+    let log = std::fs::read_to_string(dir.join("laser.log")).unwrap();
+    assert!(log.contains("Laserpunkt an") && log.contains("Laserpunkt aus"), "{log}");
+    h.state_mut().disconnect();
+    crate::settings::TEST_CONFIG_DIR.with(|d| *d.borrow_mut() = None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `$30` ≠ S-Max: vorher lief der Job still mit falscher Leistung.
+#[test]
+fn wrong_power_scale_blocks_start() {
+    let mut h = harness(false);
+    add(&mut h, VectorPath::rect(50.0, 50.0, 60.0, 40.0, 0.0));
+    {
+        let app = h.state_mut();
+        app.settings.safety_acknowledged = true;
+        app.settings.profile.s_max = 255.0;
+        app.selected_port = vl_device::SIMULATOR_PORT.into();
+        app.connect();
+    }
+    wait_until(&mut h, |a| a.machine.setting_f64(130).is_some());
+    h.state_mut().start_job();
+    h.run_steps(2);
+    assert!(matches!(h.state().modal, Some(crate::app::Modal::PowerScale { device }) if device == 1000.0));
+    h.get_by_label("Wert der Steuerung übernehmen").click();
+    h.run_steps(2);
+    assert_eq!(h.state().settings.profile.s_max, 1000.0);
+    assert!(h.state_mut().ready_to_start());
+    h.state_mut().disconnect();
+}
+
+/// Sichtprüfung: Warnhinweis und eingeschalteter Laserpunkt (Simulator).
+#[test]
+#[ignore]
+fn render_laser_dot() {
+    let mut h = harness(true);
+    add(&mut h, VectorPath::rect(120.0, 150.0, 120.0, 80.0, 6.0));
+    {
+        let app = h.state_mut();
+        app.selection.clear();
+        app.settings.profile.jog_speed = 30000.0;
+        app.right_tab = crate::ui_side::RightTab::Jog;
+        app.selected_port = vl_device::SIMULATOR_PORT.into();
+        app.connect();
+    }
+    wait_until(&mut h, |a| a.aim_blocker().is_none() && a.machine.setting_f64(130).is_some());
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    h.run_steps(3);
+    h.state_mut().toasts.clear();
+    h.state_mut().aim_request();
+    h.run_steps(4);
+    save(&mut h, "laserpunkt_hinweis");
+    h.state_mut().modal = None;
+    h.state_mut().aim_switch_on();
+    wait_until(&mut h, |a| a.aim.on);
+    h.state_mut().aim_move_to(Point::new(120.0, 170.0));
+    wait_until(&mut h, |a| a.machine.head_position().is_some_and(|p| (p.x - 120.0).abs() < 1e-6));
+    save(&mut h, "laserpunkt_an");
+    h.state_mut().disconnect();
+}
+
 /// Endschalter-Alarm mitten in einer Füllung (Simulator): der Abbruch wird gespeichert, „Job fortsetzen“ schlägt die
 /// Stelle kurz vor dem Abbruch vor, markiert sie und lasert nach der Referenzfahrt nur den Rest.
 #[test]

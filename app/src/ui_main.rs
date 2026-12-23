@@ -15,6 +15,9 @@ use vl_core::primitive::Primitive;
 use vl_core::{Affine, LAYER_COUNT, Point};
 
 pub fn shortcuts(app: &mut VectorLumeApp, ctx: &egui::Context) {
+    if app.aim_keys(ctx) {
+        return;
+    }
     // Während der Tastenaufnahme im Kürzel-Fenster gehört die Taste dort hin.
     if ctx.egui_wants_keyboard_input() || app.modal.is_some() || app.hotkey_editor.recording.is_some() {
         return;
@@ -643,6 +646,11 @@ fn laser_menu(app: &mut VectorLumeApp, ui: &mut Ui) {
     if menu_item(ui, tr("Laser zur Auswahl fahren"), "", app.can_jog_to_doc() && !app.doc.objects.is_empty()) {
         app.move_laser_to_selection();
     }
+    if menu_item(ui, tr("Laserpunkt zum Einrichten…"), "", connected && !app.machine.job_running) {
+        app.settings.show_side_panel = true;
+        app.right_tab = crate::ui_side::RightTab::Jog;
+        app.aim_request();
+    }
     if menu_item(ui, tr("Mittelpunkt finden…"), "", true) {
         app.open_center_finder();
     }
@@ -671,6 +679,12 @@ fn laser_menu(app: &mut VectorLumeApp, ui: &mut Ui) {
     ui.separator();
     if menu_item(ui, tr("Drehachse…"), "", true) {
         app.show_rotary = true;
+    }
+    let log = crate::device_log::path().filter(|p| p.exists());
+    if menu_item(ui, tr("Laser-Protokoll anzeigen"), "", log.is_some())
+        && let Some(p) = log
+    {
+        crate::system::open_in_editor(&p);
     }
     if menu_item(ui, tr("Kamera…"), "", true) {
         app.camera.open = true;

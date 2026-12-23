@@ -770,10 +770,25 @@ impl VectorLumeApp {
             );
         }
 
+        if self.aim.active() {
+            let text = trs(&format!("LASER AN ({:.1} %) – Esc schaltet aus", self.settings.aim_power));
+            let galley = clip.layout_no_wrap(text, egui::FontId::proportional(16.0), egui::Color32::WHITE);
+            let r = egui::Rect::from_center_size(
+                egui::pos2(work.center().x, work.top() + 22.0),
+                galley.size() + vec2(24.0, 12.0),
+            );
+            clip.rect_filled(r, 6.0, pal.danger);
+            clip.galley(r.min + vec2(12.0, 6.0), galley, egui::Color32::WHITE);
+        }
+
         // Laserkopf und Benutzer-Ursprung
         if let Some(head) = self.machine.head_position() {
             let p = tf.to_screen(profile.machine_to_doc(head));
             let c = pal.danger;
+            if self.aim.active() {
+                clip.circle_filled(p, 12.0, c.gamma_multiply(0.35));
+                clip.circle_filled(p, 4.0, c);
+            }
             clip.circle_stroke(p, 7.0, Stroke::new(1.5, c));
             clip.line_segment([p - vec2(11.0, 0.0), p + vec2(11.0, 0.0)], Stroke::new(1.0, c));
             clip.line_segment([p - vec2(0.0, 11.0), p + vec2(0.0, 11.0)], Stroke::new(1.0, c));

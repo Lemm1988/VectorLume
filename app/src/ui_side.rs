@@ -1183,8 +1183,10 @@ fn jog_ui(app: &mut VectorLumeApp, ui: &mut Ui) {
     let pal = theme::of(ui);
     let enabled = app.machine.connected && !app.machine.job_running;
     card(ui, |ui| {
+        // Kompakt halten: Bei eingeschaltetem Laser müssen Ausschalter und Pfeile ohne Rollen sichtbar sein.
         section_title(ui, icon::ARROWS_OUT, tr("Verfahren"));
-        ui.add_space(4.0);
+        ui.add_space(2.0);
+        crate::aim::card_ui(app, ui);
         ui.horizontal(|ui| {
             ui.label(tr("Schritt"));
             for s in crate::units::jog_steps() {
@@ -1196,18 +1198,9 @@ fn jog_ui(app: &mut VectorLumeApp, ui: &mut Ui) {
             }
             ui.label(crate::units::unit());
         });
-        ui.horizontal(|ui| {
-            ui.label(tr("Geschwindigkeit"));
-            if ui
-                .add(DragValue::new(&mut app.settings.profile.jog_speed).speed(50.0).range(10.0..=30000.0).mm_per_min())
-                .changed()
-            {
-                app.settings.save();
-            }
-        });
-        ui.add_space(8.0);
+        ui.add_space(2.0);
         ui.add_enabled_ui(enabled, |ui| {
-            let size = vec2(52.0, 44.0);
+            let size = vec2(52.0, 32.0);
             let pad = ((ui.available_width() - 3.0 * size.x - 8.0) / 2.0).max(0.0);
             let dirs = [
                 [(-1.0, -1.0, icon::ARROW_UP_LEFT), (0.0, -1.0, icon::ARROW_UP), (1.0, -1.0, icon::ARROW_UP_RIGHT)],
@@ -1222,7 +1215,11 @@ fn jog_ui(app: &mut VectorLumeApp, ui: &mut Ui) {
                         let tip = if dx == 0.0 && dy == 0.0 { tr("Zum Nullpunkt (X0 Y0)") } else { tr("Verfahren") };
                         if ui.add(b).on_hover_text(tip).clicked() {
                             if dx == 0.0 && dy == 0.0 {
-                                app.send_jog(false, "X0 Y0");
+                                if app.aim.active() {
+                                    app.aim_move_to(Point::ZERO);
+                                } else {
+                                    app.send_jog(false, "X0 Y0");
+                                }
                             } else {
                                 app.jog(Point::new(dx, dy));
                             }
@@ -1247,10 +1244,20 @@ fn jog_ui(app: &mut VectorLumeApp, ui: &mut Ui) {
             } else if resp.clicked() {
                 app.move_by_click = !on;
             }
+            crate::aim::corners_ui(app, ui);
             // Nur GRBL kann eine Verfahrbewegung gezielt abbrechen (Echtzeitbefehl 0x85).
             if app.firmware().is_grbl() && ui.button(trs(&format!("{} Bewegung abbrechen", icon::HAND_PALM))).clicked()
             {
                 app.device.send(Command::Realtime(vl_device::RT_JOG_CANCEL));
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(tr("Geschwindigkeit"));
+            if ui
+                .add(DragValue::new(&mut app.settings.profile.jog_speed).speed(50.0).range(10.0..=30000.0).mm_per_min())
+                .changed()
+            {
+                app.settings.save();
             }
         });
         if !app.machine.connected {

@@ -159,6 +159,20 @@ fn parse_position(l: &str) -> Option<[f64; 3]> {
     Some([p[0]?, p[1]?, p[2]?])
 }
 
+/// Manche Steuerungen (ESP32, z. B. Sculpfun SF-A9) schieben die Statusmeldung mitten in eine andere Zeile, etwa
+/// `$22=1<Idle|MPos:0.000,0.000,0.000|FS:0,0>` oder `ok<Run|…>`. Gibt (davor, Statusmeldung, dahinter) zurück; `None`,
+/// wenn die Zeile keine oder nur eine Statusmeldung ist.
+pub fn split_embedded_status(line: &str) -> Option<(&str, &str, &str)> {
+    let start = line.find('<')?;
+    let end = start + line[start..].find('>')? + 1;
+    let (before, status, after) = (&line[..start], &line[start..end], &line[end..]);
+    if before.is_empty() && after.is_empty() {
+        return None;
+    }
+    let st = parse_status(status)?;
+    (st.state != MachineState::Unknown && (st.mpos.is_some() || st.wpos.is_some())).then_some((before, status, after))
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Response {
     Ok,
@@ -284,6 +298,17 @@ mod tests {
         assert_eq!(st.feed, Some(1500.0));
         assert_eq!(st.spindle, Some(300.0));
         assert_eq!(st.work_position(None), Some([9.0, 18.5, 0.0]));
+    }
+
+    #[test]
+    fn embedded_status() {
+        // so am 23.12.2026 von einer SF-A9 empfangen
+        let l = "$22=1<Idle|MPos:0.000,0.000,0.000|FS:0,0>";
+        assert_eq!(split_embedded_status(l), Some(("$22=1", "<Idle|MPos:0.000,0.000,0.000|FS:0,0>", "")));
+        assert_eq!(split_embedded_status("o<Run|MPos:1,2,3|FS:0,0>k").map(|s| (s.0, s.2)), Some(("o", "k")));
+        for whole in ["ok", "<Idle|MPos:0,0,0|FS:0,0>", "[MSG:<b>|x]", "a < b > c", "<", "><"] {
+            assert_eq!(split_embedded_status(whole), None, "{whole}");
+        }
     }
 
     #[test]

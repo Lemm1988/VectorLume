@@ -6,7 +6,9 @@
 //! Störfälle für Tests (nur GRBL, als Zeile gesendet, auch mitten in einem Job): `$SIM=REBOOT` startet die
 //! Steuerung neu wie nach einem Stromausfall, `$SIM=LIMIT` löst einen Endschalter-Alarm aus (danach wird bis zum
 //! Zurücksetzen nichts mehr ausgeführt), `$SIM=HANG=<ms>` lässt die Steuerung so lange verstummen, `$SIM=NOISE`
-//! schickt Zeichensalat wie bei falscher Baudrate (auch ein langes Stück ohne Zeilenende).
+//! schickt Zeichensalat wie bei falscher Baudrate (auch ein langes Stück ohne Zeilenende), `$SIM=MIX` streut ab dann
+//! Statusmeldungen mitten in andere Zeilen ein (wie die Firmware der SF-A9), `$SIM=LOSE=<n>` verschluckt die nächsten
+//! n Bestätigungen.
 
 use crate::protocol::MachineState;
 use crate::transport::Transport;
@@ -49,6 +51,12 @@ pub struct SimTransport {
     critical: bool,
     /// Bis dahin keine Antworten und keine Verarbeitung (eingefrorene Steuerung).
     silent_until: Option<Instant>,
+    /// M3 (konstante Leistung): der Laser leuchtet in G1 auch im Stand.
+    constant: bool,
+    /// `$SIM=MIX`: Zähler der Zeilen, in die eine Statusmeldung eingestreut wird.
+    mix: Option<usize>,
+    /// `$SIM=LOSE`: so viele `ok` werden noch verschluckt.
+    lose: usize,
 }
 
 impl SimTransport {
@@ -99,6 +107,9 @@ impl SimTransport {
             speedup: speedup.max(0.01),
             critical: false,
             silent_until: None,
+            constant: false,
+            mix: None,
+            lose: 0,
         };
         s.reset();
         s
@@ -109,7 +120,33 @@ impl SimTransport {
     }
 
     fn send(&mut self, text: &str) {
+        if text == "ok" && self.lose > 0 {
+            self.lose -= 1;
+            return;
+        }
+        if let Some(n) = &mut self.mix
+            && !text.is_empty()
+            && !text.starts_with('<')
+        {
+            *n += 1;
+            // hinter der Zeile, aber vor ihrem Zeilenende – oder mitten im Wort
+            let cut = match *n % 3 {
+                0 => return self.send_mixed(text, text.len()),
+                1 => Some(text.len() / 2).filter(|&c| text.is_char_boundary(c)),
+                _ => None,
+            };
+            if let Some(cut) = cut {
+                return self.send_mixed(text, cut);
+            }
+        }
         self.out.extend(text.as_bytes());
+        self.out.extend(b"\r\n");
+    }
+
+    fn send_mixed(&mut self, text: &str, cut: usize) {
+        self.out.extend(&text.as_bytes()[..cut]);
+        self.status();
+        self.out.extend(&text.as_bytes()[cut..]);
         self.out.extend(b"\r\n");
     }
 
@@ -206,7 +243,8 @@ impl SimTransport {
         } else {
             MachineState::Run
         };
-        let s = if self.laser_on && !self.planner.is_empty() { self.spindle } else { 0.0 };
+        let burning = !self.planner.is_empty() || self.constant && !self.rapid;
+        let s = if self.laser_on && burning { self.spindle } else { 0.0 };
         let line = format!(
             "<{}|MPos:{:.3},{:.3},0.000|Bf:{},{}|FS:{:.0},{:.0}|WCO:0.000,0.000,0.000>",
             state.as_grbl(),
@@ -359,7 +397,10 @@ impl SimTransport {
                     _ => return "error:20".into(),
                 },
                 'M' => match value as i32 {
-                    3 | 4 => self.laser_on = true,
+                    m @ (3 | 4) => {
+                        self.laser_on = true;
+                        self.constant = m == 3;
+                    }
                     5 => self.laser_on = false,
                     8 | 9 => {}
                     _ => return "error:20".into(),
@@ -431,6 +472,10 @@ impl SimTransport {
                 self.hard_limit();
                 String::new()
             }
+            "SIM=MIX" => {
+                self.mix = Some(0);
+                "ok".into()
+            }
             "SIM=NOISE" => {
                 let noise: Vec<u8> = (0..20_000u32).map(|i| 0x80 | (i.wrapping_mul(37) % 0x7F) as u8).collect();
                 self.out.extend(&noise);
@@ -449,6 +494,10 @@ impl SimTransport {
             _ => {
                 if let Some(ms) = cmd.strip_prefix("SIM=HANG=").and_then(|v| v.parse::<u64>().ok()) {
                     self.silent_until = Some(Instant::now() + std::time::Duration::from_millis(ms));
+                    return String::new();
+                }
+                if let Some(n) = cmd.strip_prefix("SIM=LOSE=").and_then(|v| v.parse().ok()) {
+                    self.lose = n;
                     return String::new();
                 }
                 if let Some(jog) = cmd.strip_prefix("J=") {

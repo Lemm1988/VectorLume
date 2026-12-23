@@ -4941,7 +4941,7 @@ dependencies = [
 
 [[package]]
 name = "vectorlume"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64",
  "chrono",
@@ -5001,7 +5001,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vl-cam"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "serde",
  "vl-core",
@@ -5011,7 +5011,7 @@ dependencies = [
 
 [[package]]
 name = "vl-core"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "base64",
  "i_overlay",
@@ -5022,18 +5022,19 @@ dependencies = [
 
 [[package]]
 name = "vl-device"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "log",
  "serialport",
  "vl-cam",
  "vl-core",
  "vl-testkit",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "vl-io"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "barcoders",
  "base64",
@@ -5056,7 +5057,7 @@ dependencies = [
 
 [[package]]
 name = "vl-raster"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "serde",
  "vl-core",
@@ -5064,7 +5065,7 @@ dependencies = [
 
 [[package]]
 name = "vl-testkit"
-version = "0.20.0"
+version = "0.21.0"
 
 [[package]]
 name = "walkdir"
